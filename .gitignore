@@ -1,0 +1,56 @@
+# Build results
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# .NET / EF
+*.nupkg
+project.lock.json
+project.fragment.lock.json
+artifacts/
+**/App_Data/
+*.db
+*.db-shm
+*.db-wal
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+appsettings.*.local.json
+secrets.json
+
+# Runtime uploads (stored outside source control)
+uploads/
+backend/src/CivicPulse.API/uploads/
+backend/src/CivicPulse.API/logs/
+
+# OS
+.DS_Store
+Thumbs.db

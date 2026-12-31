@@ -1,0 +1,95 @@
+# CivicPulse local / single-host deployment stack.
+#
+#   cp .env.example .env    # then replace every placeholder secret
+#   docker compose up --build -d
+#   open http://localhost:3000
+#
+# The frontend nginx container serves the SPA and reverse-proxies /api, /hubs, /uploads and /health to the
+# backend container on a single origin. PostgreSQL is only published on the loopback interface.
+
+name: civicpulse
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-civicpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-civicpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - civicpulse
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: civicpulse-api:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-civicpulse};Username=${POSTGRES_USER:-civicpulse};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      Jwt__Issuer: CivicPulse
+      Jwt__Audience: CivicPulse.Client
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY must be set in .env}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-15}
+      Jwt__RefreshTokenDays: ${JWT_REFRESH_TOKEN_DAYS:-7}
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:-}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:-}
+      App__ClientUrl: ${APP_CLIENT_URL:-http://localhost:3000}
+      Cors__AllowedOrigins__0: ${APP_CLIENT_URL:-http://localhost:3000}
+      ReverseProxy__Enabled: "true"
+      Storage__UploadPath: /app/uploads
+      Storage__RequestPath: /uploads
+      RateLimiting__AuthPermitsPerMinute: ${AUTH_PERMITS_PER_MINUTE:-10}
+      Email__Host: ${EMAIL_HOST:-}
+      Email__Port: ${EMAIL_PORT:-587}
+      Email__UserName: ${EMAIL_USERNAME:-}
+      Email__Password: ${EMAIL_PASSWORD:-}
+      Email__FromAddress: ${EMAIL_FROM_ADDRESS:-no-reply@civicpulse.local}
+      Email__FromName: ${EMAIL_FROM_NAME:-CivicPulse}
+      Email__UseStartTls: "true"
+    volumes:
+      - backend-uploads:/app/uploads
+      - backend-logs:/app/logs
+    ports:
+      - "${BACKEND_PORT:-5080}:8080"
+    networks:
+      - civicpulse
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: civicpulse-web:local
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    networks:
+      - civicpulse
+
+volumes:
+  postgres-data:
+  backend-uploads:
+  backend-logs:
+
+networks:
+  civicpulse:
+    driver: bridge

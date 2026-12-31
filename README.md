@@ -1,0 +1,654 @@
+# CivicPulse — Smart Community Issue Tracker
+
+> **Your Community. Your Voice. Real Change.**
+
+CivicPulse is a production-oriented community issue reporting and management platform. Residents report public
+infrastructure and community problems — potholes, broken streetlights, illegal dumping, blocked drains, water leaks,
+damaged public property — and municipal teams triage, assign, fix and close the loop transparently.
+
+The initial target market is **Sri Lanka**, but geography rules, departments, categories and duplicate-detection
+thresholds are configuration, so the platform is ready to be adapted for any municipality.
+
+---
+
+## Table of contents
+
+- [Project overview](#project-overview)
+- [Main features](#main-features)
+- [Technology stack](#technology-stack)
+- [Architecture overview](#architecture-overview)
+- [Repository structure](#repository-structure)
+- [Screenshots](#screenshots)
+- [Database overview](#database-overview)
+- [Installation](#installation)
+- [Environment setup](#environment-setup)
+- [How to run the backend](#how-to-run-the-backend)
+- [How to run the frontend](#how-to-run-the-frontend)
+- [How to run with Docker](#how-to-run-with-docker)
+- [How to execute tests](#how-to-execute-tests)
+- [API documentation](#api-documentation)
+- [CI/CD](#cicd)
+- [Security highlights](#security-highlights)
+- [Engineering decisions](#engineering-decisions)
+- [Current verification status](#current-verification-status)
+- [Contribution guidelines](#contribution-guidelines)
+
+---
+
+## Project overview
+
+Most municipalities collect complaints through phone calls, paper notes and several inboxes. Residents have no
+reference number and no way to follow up; staff cannot see the whole picture of demand.
+
+CivicPulse replaces that fragmented loop with one accountable workflow:
+
+1. A resident **pins the exact location** on an OpenStreetMap map, describes the problem, sets a priority and attaches
+   photos. Possible duplicates nearby are suggested **before** and **after** submission — nothing is merged
+   automatically.
+2. The issue receives a unique reference number (for example `CP-2026-000042`) and starts in `Submitted`.
+3. A **department manager** triages it (`UnderReview` → `Approved` / `Rejected`), assigns a department and a staff
+   member, and can reassign work at any time while monitoring team workload.
+4. **Staff** move the issue through `Assigned` → `InProgress` → `Resolved`, adding comments, internal notes and
+   evidence photos.
+5. The reporting **citizen** is notified in real time at every step, can confirm the resolution, or **reopen** the
+   issue within a configurable window if the fix is inadequate.
+6. **Administrators** manage users, roles, departments, categories and runtime settings, and review system-wide
+   analytics and audit logs.
+
+Every status change is validated on the server and recorded permanently with the previous status, new status, actor,
+timestamp (UTC) and optional remarks.
+
+---
+
+## Main features
+
+| Module | Capabilities |
+| --- | --- |
+| **Authentication** | Citizen self-registration, login, logout, JWT access tokens (short-lived), rotating refresh tokens in HttpOnly cookies with reuse detection and family revocation, password change, forgot/reset password workflow, account deactivation, role-based and resource-based authorization. |
+| **Issue reporting** | Title, description, category, priority, latitude/longitude, address, image uploads (5 per issue and 5 MB per image by default, both adjustable by admins) with type/extension/magic-byte validation, unique reference number, submission confirmation, reporter editing while still `Submitted`. |
+| **Status workflow** | `Submitted`, `UnderReview`, `Approved`, `Assigned`, `InProgress`, `Resolved`, `Rejected`, `Reopened`. Valid transitions and role permissions are centralised in the domain; complete immutable status history. |
+| **Assignment** | Managers/admins assign a department + staff member, reassign, and add remarks. Assigning an `Approved`/`Reopened` issue moves it to `Assigned`; reassigning in-flight work keeps the current status. Staff only see issues assigned to them. |
+| **Interactive map** | Leaflet + OpenStreetMap showing non-rejected issue locations to signed-in users, category/status/date filters, marker popups linking to issue details, density view, and a location picker while reporting. Map coordinates are privacy-rounded to three decimals and rejected reports are excluded. |
+| **Real-time notifications** | SignalR hub authenticated with JWT. Status changes, assignments, staff comments, resolution updates and reopen events are pushed only to the affected user(s) and persisted in the notifications table. |
+| **Duplicate detection** | Configurable maximum distance (default 150 m), minimum combined text similarity (default 0.45), candidate window (90 days) and maximum suggestions (5). Checks same category + nearby coordinates + similar title/description among active issues only. Advisory only. |
+| **Analytics** | Live dashboards for citizens, staff, department managers and admins: totals, pending/resolved counts, category and department breakdowns, monthly reporting/resolution trends, average resolution duration, staff workload and geographical distribution — all computed from database queries. |
+| **Comments & audit** | Public comments visible to the reporter and staff; internal notes visible only to staff, managers and admins (never exposed through the API to citizens). Audit log for security and administrative actions. |
+| **Administration** | User management (create, edit role/department/active status), department and category management, runtime system settings, audit log viewer with filters and pagination. |
+| **DevOps** | Multi-stage Dockerfiles, Docker Compose with PostgreSQL and health checks, nginx reverse proxy with same-origin API/SignalR/upload routing, GitHub Actions CI (restore, build, test, frontend typecheck/build, image builds). |
+
+---
+
+## Technology stack
+
+### Backend
+
+| Concern | Technology |
+| --- | --- |
+| Language / runtime | C# 14, ASP.NET Core Web API on **.NET 10** (`net10.0`) |
+| Data access | Entity Framework Core 10, Npgsql provider, code-first migrations |
+| Database | PostgreSQL 17 (Compose image) |
+| Identity | ASP.NET Core Identity (`IdentityCore` + roles + EF stores) |
+| Authentication | JWT Bearer access tokens, opaque rotating refresh tokens (stored hashed) in HttpOnly cookies |
+| Real-time | ASP.NET Core SignalR |
+| Validation | FluentValidation |
+| API docs | Swagger / OpenAPI (Swashbuckle), API versioning via `Asp.Versioning` (URL segment `/api/v1`) |
+| Logging | Serilog (console + rolling files, structured) |
+| Testing | xUnit, FluentAssertions, WebApplicationFactory integration tests with in-memory SQLite |
+
+### Frontend
+
+| Concern | Technology |
+| --- | --- |
+| Language | TypeScript 5.9 (strict) |
+| UI | React 19, Vite 7, Tailwind CSS 4 |
+| Components | shadcn/ui-style local components built on Radix UI primitives, `class-variance-authority`, `tailwind-merge`, `lucide-react` icons |
+| Routing | React Router 7 (route-level code splitting with `React.lazy`) |
+| Data loading | Typed native `fetch` client with in-memory access token and automatic refresh-and-retry |
+| Forms | Controlled React forms with explicit validation mirroring the server rules |
+| Maps | Leaflet 1.9 + react-leaflet 5 with OpenStreetMap tiles |
+| Charts | Recharts |
+| Real-time | `@microsoft/signalr` |
+| Toasts | Sonner |
+
+### Infrastructure
+
+- Docker (multi-stage builds), Docker Compose, nginx (SPA serving + reverse proxy), PostgreSQL 17.
+- GitHub Actions CI for backend build/tests, frontend typecheck/build, Compose validation and image builds.
+- Environment-based configuration (12-factor style environment variables); no secrets in source control.
+
+> **Stack note:** the original brief listed Axios, TanStack Query, React Hook Form and Zod. The frontend was built
+> with a small typed `fetch` client, purpose-built loading hooks and controlled forms instead, keeping the bundle
+> lean and avoiding four extra dependencies for behaviour the app already implements. The trade-off is documented in
+> [Engineering decisions](#engineering-decisions); the architecture does not prevent adopting those libraries later.
+
+---
+
+## Architecture overview
+
+CivicPulse is a **modular monolith** following **Clean Architecture** with a CQRS-style application layer.
+
+```mermaid
+flowchart TB
+    subgraph Client["Browser"]
+        SPA["React SPA (Vite + Tailwind)"]
+        MAP["Leaflet / OpenStreetMap"]
+    end
+
+    subgraph Edge["Frontend container (nginx, port 80 / host 3000)"]
+        NGX["Static SPA + reverse proxy for /api, /hubs, /uploads, /health"]
+    end
+
+    subgraph API["CivicPulse.API (.NET 10, port 8080 / host 5080)"]
+        CTRL["REST Controllers /api/v1"]
+        HUB["SignalR Hub /hubs/notifications"]
+        MW["Exception → Security headers → Status code pages → CORS → Rate limiting → AuthN/Z"]
+    end
+
+    subgraph APP["CivicPulse.Application"]
+        CMD["Commands & Queries (handlers)"]
+        VAL["FluentValidation validators"]
+        SVC["Duplicate detection, notifications, audit, mapping"]
+    end
+
+    subgraph DOM["CivicPulse.Domain"]
+        ENT["Entities, value objects, enums"]
+        WF["IssueWorkflow rules"]
+        SIM["GeoMath + TextSimilarity"]
+    end
+
+    subgraph INFRA["CivicPulse.Infrastructure"]
+        EF["EF Core AppDbContext + configurations + migrations"]
+        IDN["Identity stores, JWT + refresh token services"]
+        FS["Local file storage, SMTP email, settings service"]
+    end
+
+    PG[("PostgreSQL")]
+    DISK[("Uploads volume")]
+
+    SPA --> MAP
+    SPA --> NGX
+    NGX --> CTRL
+    NGX --> HUB
+    CTRL --> CMD
+    APP --> DOM
+    CMD --> VAL
+    CMD --> SVC
+    CMD --> EF
+    EF --> PG
+    FS --> DISK
+    HUB -. pushes .-> SPA
+```
+
+**Dependency rule:** `Domain` has no project references. `Application` references `Domain` only (plus framework
+packages). `Infrastructure` references `Application` and implements its interfaces. `API` references `Application` and
+`Infrastructure` for composition only — controllers never contain business logic.
+
+**Request flow:** controller → `ISender.Send(command/query)` → FluentValidation decorator validates → handler loads
+aggregates through `IAppDbContext`, invokes domain behaviour, writes audit/notifications and saves inside a
+transaction where consistency matters. AI-style helper mapping methods convert entities to DTOs.
+
+**Folder responsibilities**
+
+```
+backend/src/
+  CivicPulse.Domain/         Entities, enums, value objects, workflow rules, domain events/guard rules, similarity algorithms
+  CivicPulse.Application/    Features/{Auth,Issues,Assignments,Admin,Dashboards,Notifications,Lookups}, DTOs, validators,
+                             interfaces, common services (duplicate detection, notifications, audit, image inspection)
+  CivicPulse.Infrastructure/ AppDbContext, EF configurations, migrations, DatabaseInitializer (seed), JWT service,
+                             refresh token hashing helpers, local file storage, SMTP email, settings service
+  CivicPulse.API/            Controllers, Program.cs pipeline, middleware, SignalR hub, health check, Swagger
+```
+
+Deeper dives:
+
+- [System architecture](docs/architecture/system-architecture.md)
+- [Database & ERD](docs/database/ERD.md)
+- [API guide](docs/api/API-GUIDE.md)
+- [Development setup](docs/development/SETUP.md)
+
+---
+
+## Repository structure
+
+```
+CivicPulse/
+├── backend/
+│   ├── CivicPulse.sln
+│   ├── Directory.Build.props
+│   ├── Dockerfile
+│   ├── dotnet-tools.json
+│   ├── src/
+│   │   ├── CivicPulse.API/
+│   │   ├── CivicPulse.Application/
+│   │   ├── CivicPulse.Domain/
+│   │   └── CivicPulse.Infrastructure/
+│   └── tests/
+│       ├── CivicPulse.UnitTests/
+│       └── CivicPulse.IntegrationTests/
+├── frontend/
+│   ├── Dockerfile
+│   ├── nginx.conf
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── components/{common,issues,layout,map,ui}/
+│       ├── contexts/{AuthContext,NotificationContext}.tsx
+│       ├── hooks/
+│       ├── lib/{api,endpoints,types,utils}.ts
+│       └── pages/{public,citizen,dashboard,admin}/
+├── docs/
+│   ├── architecture/system-architecture.md
+│   ├── database/ERD.md
+│   ├── api/API-GUIDE.md
+│   └── development/SETUP.md
+├── .github/workflows/ci.yml
+├── docker-compose.yml
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+---
+
+## Screenshots
+
+> **Screenshots have not been captured yet.** No placeholder or mock-up images are presented as real UI.
+> The application is fully functional in a browser once the stack is running; capture the screens below and place
+> them in `docs/screenshots/` (referenced from this section) when preparing the portfolio repository.
+
+Suggested captures:
+
+| File | Page | Suggested state |
+| --- | --- | --- |
+| `docs/screenshots/landing.png` | Landing page (`/`) | Desktop 1440×900 |
+| `docs/screenshots/report-issue.png` | Report an issue (`/issues/new`) | Map pin placed, duplicate suggestions visible |
+| `docs/screenshots/issue-detail.png` | Issue details (`/issues/:id`) | Status timeline + comments (staff view) |
+| `docs/screenshots/community-map.png` | Community map (`/map`) | Markers + filters |
+| `docs/screenshots/admin-dashboard.png` | Admin dashboard (`/dashboard`) | Charts populated from real data |
+| `docs/screenshots/manager-analytics.png` | Department analytics (`/analytics`) | Workload + trends |
+| `docs/screenshots/admin-settings.png` | System settings (`/admin/settings`) | Duplicate detection settings |
+
+To populate realistic data, run the stack, create a citizen account, submit several issues across categories, and use
+the admin account (seeded from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`) to create staff and manager users and move
+issues through the workflow.
+
+---
+
+## Database overview
+
+- **PostgreSQL** with EF Core code-first migrations (`backend/src/CivicPulse.Infrastructure/Persistence/Migrations`).
+- **Primary keys are GUIDs** generated in the application (`Guid.NewGuid()`), timestamps are **UTC** (`DateTime` with
+  `DateTimeKind.Utc` validated by the domain).
+- **Optimistic concurrency**: `Issue.Version` (integer token) and `RefreshToken.RevokedAt` are concurrency tokens.
+- **Cascade / restrict strategy**: child records owned by an issue (`IssueImages`, `IssueAssignments`,
+  `IssueStatusHistory`, `IssueComments`) cascade with the issue; user/role references on issues and history are
+  `Restrict` so audit history cannot be orphaned; notifications cascade from the user and `SET NULL` from the issue;
+  audit logs deliberately have no FK to users so they survive account removal.
+- **Unique constraints**: issue reference number, department name/code, category name, refresh token hash.
+- **Indexes** cover list/filter paths: issue status, category+created, department+status, assignee+status,
+  reporter+created, coordinates, unread notifications, audit action/time, and assignment lookups.
+- **Seeding** on startup (idempotent): roles, five departments, seven categories, default settings, optional bootstrap
+  administrator from configuration. On Npgsql the initializer runs `MigrateAsync()`; tests use `EnsureCreated()`.
+
+Core tables: `AspNetUsers` (+ Identity role/claim/login/token tables), `Departments`, `IssueCategories`, `Issues`,
+`IssueImages`, `IssueAssignments`, `IssueStatusHistory`, `IssueComments`, `Notifications`, `RefreshTokens`,
+`SystemSettings`, `AuditLogs`, `IssueReferenceCounters`.
+
+See **[docs/database/ERD.md](docs/database/ERD.md)** for the full Mermaid ER diagram, column notes, indexes and delete
+behaviour.
+
+---
+
+## Installation
+
+### Prerequisites
+
+| Tool | Version used / recommended | Notes |
+| --- | --- | --- |
+| .NET SDK | **10.0.405** (any 10.0.x feature band) | `dotnet --list-sdks` must show `10.0.x` — the solution targets `net10.0`. |
+| Node.js | **22.x** (20+ should work) | `node --version` |
+| npm | 10+ (9.8.1 was used in development) | comes with Node.js |
+| PostgreSQL | 17 (16+ expected to work) | only needed for local backend development; Docker Compose provides it. |
+| Docker + Docker Compose | recent Docker Engine / Compose v2 | optional, for the containerised stack. |
+| Git | any recent version | |
+
+### Clone and install
+
+```bash
+git clone <your-fork-url> CivicPulse
+cd CivicPulse
+
+# Backend
+dotnet restore backend/CivicPulse.sln
+
+# Frontend
+cd frontend && npm ci && cd ..
+```
+
+---
+
+## Environment setup
+
+### Secrets and configuration model
+
+The backend reads configuration from `appsettings.json` plus environment variables (and .NET user secrets in
+Development). **Never commit real secrets.** `.env` and `appsettings.*.local.json` are git-ignored.
+
+#### Backend configuration keys
+
+Double underscores (`__`) map to nested configuration sections in environment variables.
+
+| Key | Environment variable | Required | Default / notes |
+| --- | --- | --- | --- |
+| `ConnectionStrings:DefaultConnection` | `ConnectionStrings__DefaultConnection` | Yes | Npgsql connection string, e.g. `Host=localhost;Port=5432;Database=civicpulse;Username=civicpulse;Password=...` |
+| `Jwt:SigningKey` | `Jwt__SigningKey` | Yes | At least 32 characters. Startup fails fast if missing/short. |
+| `Jwt:Issuer` / `Jwt:Audience` | `Jwt__Issuer` / `Jwt__Audience` | No | `CivicPulse` / `CivicPulse.Client` |
+| `Jwt:AccessTokenMinutes` | `Jwt__AccessTokenMinutes` | No | `15` |
+| `Jwt:RefreshTokenDays` | `Jwt__RefreshTokenDays` | No | `7` |
+| `Jwt:RefreshTokenCookieName` | `Jwt__RefreshTokenCookieName` | No | `civicpulse_rt` |
+| `Seed:AdminEmail` / `Seed:AdminPassword` | `Seed__AdminEmail` / `Seed__AdminPassword` | No | Bootstrap administrator created on first start if both are set. |
+| `App:ClientUrl` | `App__ClientUrl` | No | `http://localhost:5173` — used to build password-reset links. |
+| `Cors:AllowedOrigins` | `Cors__AllowedOrigins__0`, `__1`, … | No | `http://localhost:5173` in development; set to the deployed web origin. |
+| `Storage:UploadPath` | `Storage__UploadPath` | No | `uploads` relative to content root, or absolute. |
+| `Storage:RequestPath` | `Storage__RequestPath` | No | `/uploads` |
+| `Email:Host`, `Port`, `UserName`, `Password`, `FromAddress`, `FromName`, `UseStartTls` | `Email__Host`, … | No | When `Email:Host` is empty, reset links are logged / returned only in Development. |
+| `RateLimiting:AuthPermitsPerMinute` | `RateLimiting__AuthPermitsPerMinute` | No | `10` per IP per minute on auth endpoints. |
+| `ReverseProxy:Enabled` | `ReverseProxy__Enabled` | No | `true` in Docker so forwarded headers from nginx are honoured. |
+| `Database:SkipInitialization` | `Database__SkipInitialization` | No | `false`; set `true` to skip migrate/seed (e.g. when migrations run separately). |
+
+**Development with user secrets (recommended):**
+
+```bash
+cd backend/src/CivicPulse.API
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=civicpulse;Username=civicpulse;Password=your-dev-password"
+dotnet user-secrets set "Jwt:SigningKey" "<at-least-32-random-characters>"
+dotnet user-secrets set "Seed:AdminEmail" "admin@civicpulse.local"
+dotnet user-secrets set "Seed:AdminPassword" "<strong-admin-password>"
+```
+
+> On Windows PowerShell quote each `Name`/`Value` pair as shown. The API project already has a `UserSecretsId`.
+
+#### Frontend configuration
+
+Copy `frontend/.env.example` to `frontend/.env.local` if you need to override defaults:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | empty | Leave empty so the browser calls the same origin (Vite dev proxy or nginx proxy). The refresh cookie is `SameSite=Strict` and requires one origin. |
+| `VITE_DEV_BACKEND_URL` | `http://localhost:5080` | Backend target for the Vite dev server proxy only. |
+
+#### Docker Compose environment
+
+Copy [`.env.example`](.env.example) to `.env` and replace `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY`,
+`SEED_ADMIN_PASSWORD` (and optionally email settings). Compose refuses to start if the required secrets are missing.
+
+---
+
+## How to run the backend
+
+### 1. Make sure PostgreSQL is running
+
+Use the Compose database only:
+
+```bash
+docker compose up -d postgres
+```
+
+or point `ConnectionStrings:DefaultConnection` at any local PostgreSQL instance.
+
+### 2. Apply migrations and seed
+
+The API runs migrations and seeding automatically on startup when `Database:SkipInitialization` is `false`
+(the default), so no separate step is required. To apply them manually:
+
+```bash
+cd backend
+dotnet tool restore
+dotnet ef database update --project src/CivicPulse.Infrastructure --startup-project src/CivicPulse.API
+```
+
+### 3. Start the API
+
+```bash
+cd backend
+dotnet run --project src/CivicPulse.API
+```
+
+- API base URL: `http://localhost:5080`
+- Swagger UI (Development only): `http://localhost:5080/swagger`
+- Health check: `http://localhost:5080/health`
+
+---
+
+## How to run the frontend
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. The Vite dev server proxies `/api`, `/hubs`, `/uploads` and `/health` to
+`http://localhost:5080` (configurable via `VITE_DEV_BACKEND_URL`), so the browser sees a single origin.
+
+Other scripts:
+
+```bash
+npm run typecheck   # strict TypeScript project build with no emit
+npm run build       # typecheck + production bundle in dist/
+npm run preview     # serve the production build on http://localhost:4173
+```
+
+**First login:** if you configured `Seed:AdminEmail` / `Seed:AdminPassword`, sign in with those credentials. Create a
+citizen account from `/register`, then use the admin account to create staff/manager users under **Users** or let
+citizens self-register.
+
+---
+
+## How to run with Docker
+
+```bash
+cp .env.example .env
+# edit .env and replace all placeholder secrets
+docker compose up --build -d
+```
+
+| Service | Address | Notes |
+| --- | --- | --- |
+| Frontend (nginx) | http://localhost:3000 | Serves the SPA and proxies `/api`, `/hubs`, `/uploads`, `/health` to the backend. |
+| Backend API | http://localhost:5080 | Direct access for debugging/health checks. **Swagger is disabled in Production**; use Development mode or the API guide for endpoint reference. |
+| PostgreSQL | `127.0.0.1:5432` | Published on loopback only; credentials from `.env`. |
+
+```bash
+docker compose ps            # service + health status
+docker compose logs -f backend
+docker compose down          # stop (volumes preserved)
+docker compose down -v       # stop and delete database/uploads volumes (destructive)
+```
+
+The backend container is a non-root user, runs with `ASPNETCORE_ENVIRONMENT=Production`, applies migrations and
+seeding on start, stores uploads in the `backend-uploads` volume and logs in `backend-logs`. Both images define
+health checks; `frontend` waits for the backend health check and the backend waits for PostgreSQL.
+
+For a public deployment, terminate TLS at a load balancer or reverse proxy in front of the frontend (or extend the
+nginx config with certificates), set `APP_CLIENT_URL` to the public HTTPS URL, and keep `.env` out of source control.
+
+---
+
+## How to execute tests
+
+```bash
+# Everything (unit + integration)
+dotnet test backend/CivicPulse.sln
+
+# Individually
+dotnet test backend/tests/CivicPulse.UnitTests/CivicPulse.UnitTests.csproj
+dotnet test backend/tests/CivicPulse.IntegrationTests/CivicPulse.IntegrationTests.csproj
+
+# Frontend static verification
+cd frontend && npm run typecheck && npm run build
+```
+
+**What is covered**
+
+- **Unit tests (103)** — issue creation invariants, status transition table and role permissions, reopen window,
+  assignment rules, geo distance/bounding box, text similarity, duplicate candidate scoring helpers, FluentValidation
+  validators for auth/issue/assignment/admin requests, entity behaviours (refresh token rotation reuse, notification
+  read state, department/category updates, system settings).
+- **Integration tests (40)** — boot the real API pipeline with `WebApplicationFactory` against private in-memory
+  SQLite databases (no PostgreSQL required): registration/login/refresh/logout/revocation and rate limiting, password
+  reset, profile/password changes, authorization and resource isolation between citizens/staff/managers/admins,
+  issue creation/filtering/pagination/map privacy rounding, image upload validation, status workflow and history,
+  comments/internal notes visibility, duplicate detection, assignments and reassignment, notifications access
+  control, admin user/department/category/settings/audit endpoints, dashboard analytics, security headers and error
+  shapes.
+
+**Last verified locally (2026-12-31, .NET SDK 10.0.405, Windows):**
+
+```
+UnitTests:         Passed: 103, Failed: 0, Skipped: 0
+IntegrationTests:  Passed: 40,  Failed: 0, Skipped: 0
+Frontend:          tsc -b + vite build succeeded
+EF migration:      idempotent Npgsql script generated (20 CREATE TABLE, 39 CREATE INDEX)
+```
+
+See [Current verification status](#current-verification-status) for what was **not** executed.
+
+---
+
+## API documentation
+
+- **Interactive Swagger UI** (Development): `http://localhost:5080/swagger`
+- **OpenAPI document**: `http://localhost:5080/swagger/v1/swagger.json`
+- **Written guide**: [docs/api/API-GUIDE.md](docs/api/API-GUIDE.md) — every endpoint, roles, request bodies, status
+  codes, error format, status workflow table and SignalR event contract.
+
+Conventions:
+
+- All routes are versioned under `/api/v1/...` (URL segment versioning).
+- JSON is camelCase; enums are **string** values (`"Submitted"`, `"UnderReview"`, `"Critical"`, …).
+- Authentication: `Authorization: Bearer <accessToken>`. Refresh tokens are delivered only as an HttpOnly,
+  `SameSite=Strict` cookie scoped to `/api/v1/auth` (never in the response body).
+- List endpoints accept `page`, `pageSize` (max 100), `sortBy`, `sortDirection` (`asc`/`desc`) plus resource filters.
+- Paged responses: `{ items, page, pageSize, totalCount, totalPages, hasPreviousPage, hasNextPage }`.
+- Errors use RFC 7807 `application/problem+json` with `title`, `status`, `detail`, `instance`, `traceId` and, for
+  validation failures, an `errors` map. Internal exception details are never returned.
+- Rate limit exceeded returns `429` with a problem+json body.
+
+---
+
+## CI/CD
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pushes/PRs to `main` and manual dispatch:
+
+1. **Backend** — checkout, set up .NET `10.0.x`, `dotnet restore`, `dotnet build -c Release --no-restore`,
+   `dotnet test -c Release --no-build` (unit + integration), upload `.trx` results as an artifact.
+2. **Frontend** — checkout, Node 22 with npm cache, `npm ci`, `npm run typecheck`, `npm run build`.
+3. **Docker** (after both pass) — validate `docker compose --env-file .env.example config`, build backend and frontend
+   images to prove the Dockerfiles work.
+
+The workflow has read-only repository permissions and uses concurrency cancellation for superseded runs. No
+deployment step exists yet — no environment is claimed to be deployed.
+
+---
+
+## Security highlights
+
+- Server-side authorization on **every** endpoint with role policies plus resource-based checks (`IssueAccessPolicy`)
+  so citizens only see their own reports, staff only see assigned work, and managers only see their department
+  (plus unassigned triage items).
+- Access tokens are short-lived JWTs with a security-stamp claim checked against the user record on every request —
+  deactivation, role changes, password changes and logout revoke access immediately.
+- Refresh tokens are random 256-bit values stored only as SHA-256 hashes, rotated on every use; presenting a revoked
+  token revokes the whole token family (reuse detection). Logout and password reset revoke active tokens.
+- Refresh cookie is HttpOnly, `SameSite=Strict`, `Secure` when the request is HTTPS, and path-scoped to `/api/v1/auth`.
+- Passwords are hashed by ASP.NET Core Identity with a strong policy (8+ chars, upper, lower, digit, symbol).
+- Input validation with FluentValidation on every command/query payload plus domain invariants; mass assignment is
+  avoided through explicit request records.
+- Image uploads are restricted by count, size, declared content type, extension **and** magic-byte inspection; files
+  are stored under random server-generated names (no user-controlled paths) and served with `nosniff`.
+- Auth endpoints are rate limited per IP (fixed window). CORS allows only configured origins with credentials.
+- Security headers are applied on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin`,
+  `Cache-Control: no-store` on `/api` paths, and HSTS in Production. The ASP.NET Core `Server` header is disabled.
+- Serilog request logging excludes sensitive values; credentials, access tokens and refresh tokens are never logged.
+- EF Core uses parameterized queries; no raw SQL string interpolation.
+- Secrets only via environment variables / user secrets; `.env` and local settings are git-ignored.
+- Audit logs record administrative and workflow-sensitive actions with actor and IP address.
+
+---
+
+## Engineering decisions
+
+| Decision | Rationale |
+| --- | --- |
+| **Modular monolith + Clean Architecture** | A single deployable keeps operations simple for a municipal product while enforcing boundaries that allow modules to be extracted later if scale demands it. |
+| **Custom CQRS dispatcher (`ISender`)** | A tiny handler abstraction avoids a heavyweight mediator dependency and keeps request pipelines explicit and testable. |
+| **No generic repository** | Handlers use `IAppDbContext` directly with EF Core; queries stay expressive and avoid leaky abstractions. |
+| **EF Core + PostgreSQL** | Strong relational integrity for workflow/audit data, geospatial-friendly numeric coordinates, mature Npgsql provider. |
+| **Native `fetch` typed client instead of Axios; custom `useLoad` hook instead of TanStack Query** | The app needs a single-origin API client with token refresh-and-retry and simple page-level loading. The custom layer is ~250 lines, fully typed, and removes runtime dependencies. TanStack Query remains a straightforward upgrade if cache-heavy client state is needed. |
+| **Controlled forms with explicit rules instead of React Hook Form + Zod** | Validation rules are enforced authoritatively on the server (FluentValidation); the client mirrors them for immediate feedback. Avoiding duplicated schema definitions keeps behaviour aligned with API error mapping (`ProblemDetails.errors` surfaced per field). |
+| **Decimal coordinates stored as `double precision`** | Sufficient precision for civic issue mapping (sub-centimetre), simple geo math, and allows bounding-box index usage. |
+| **Status history as append-only rows** | Transparency and auditability; the issue row stores current state, history stores every transition with actor/remarks. |
+| **Duplicate detection is advisory** | Citizens and staff review candidates; automatic merging risks losing distinct reports and is intentionally omitted. |
+| **Coordinates rounded on the public map endpoint** | Protects reporter privacy while preserving neighbourhood-level usefulness. Rejected issues are excluded from the map. |
+| **UTC everywhere** | Domain constructors reject non-UTC `DateTime`; the frontend formats to local time. |
+| **In-memory SQLite for integration tests** | Fast, hermetic tests of the full ASP.NET pipeline; PostgreSQL-specific behaviour is validated by generating migration SQL and exercised in Compose deployments. |
+
+---
+
+## Current verification status
+
+**Verified on 2026-12-31 in the development environment (Windows, .NET SDK 10.0.405 installed locally, Node 22.20.0,
+npm 9.8.1):**
+
+- `dotnet restore backend/CivicPulse.sln` — succeeded (single-threaded retry after flaky network).
+- `dotnet build backend/CivicPulse.sln -c Debug` — **0 errors** (103 analyzer warnings, mostly `CA1848`/`CA1861`/
+  `CA1873` logging and migration constant-array suggestions; no functional issues).
+- `dotnet test` — **103 unit + 40 integration passed, 0 failed, 0 skipped**.
+- `npm run build` in `frontend/` (runs `tsc -b` then `vite build`) — succeeded; route-level code splitting applied.
+- `dotnet ef migrations script --idempotent` — succeeded (20 tables, 39 indexes in generated SQL).
+- `docker compose --env-file .env.example config --quiet` — succeeded (valid Compose definition).
+
+**Not executed in this environment (be honest about it):**
+
+- **PostgreSQL runtime path** — no PostgreSQL server was available locally, so migrations were validated by script
+  generation only; the API's Npgsql path was not run against a live database here. Integration tests run on SQLite
+  in-memory.
+- **Docker image builds and `docker compose up`** — the Docker daemon was not running on this machine (Docker CLI
+  present, Desktop/daemon absent). Dockerfiles and Compose were written and Compose config validated, but images
+  were not built or started here. The GitHub Actions `docker` job is designed to build both images on push.
+- **End-to-end browser walkthrough against a live API** — not performed here because the API could not be started
+  without PostgreSQL; frontend runtime rendering was verified only through the production build and static review.
+- **SMTP email delivery** — the email service is implemented but no real SMTP server was configured; in development
+  the reset link is returned/logged for convenience.
+- **CI workflow execution** — the workflow file has not run on GitHub yet.
+
+To complete verification on a machine with Docker: `cp .env.example .env`, fill secrets, `docker compose up --build -d`,
+open `http://localhost:3000`, and walk through register → report → assign → resolve → confirm.
+
+---
+
+## Contribution guidelines
+
+1. **Branching** — use short-lived feature branches (`feat/...`, `fix/...`, `docs/...`) and open a pull request
+   against `main`. CI must be green before merging.
+2. **Architecture** — respect the dependency rule. Domain must stay framework-free; business rules belong in domain
+   entities or application handlers, never in controllers or React components.
+3. **Backend style** — nullable reference types enabled; async I/O with `CancellationToken` propagation; records for
+   DTOs and requests; FluentValidation validators for every request; keep controllers thin and under ~15 actions.
+4. **Frontend style** — strict TypeScript (no `any` unless justified), reuse the existing `components/ui` primitives,
+   keep API calls in `lib/endpoints.ts`, keep page state in hooks/components, and ensure keyboard/focus accessibility.
+5. **Database changes** — add an EF Core migration (`dotnet ef migrations add <Name> --project src/CivicPulse.Infrastructure --startup-project src/CivicPulse.API`), include indexes and delete behaviours deliberately, and update `docs/database/ERD.md`.
+6. **Tests** — new domain rules need unit tests; new endpoints or authorization paths need integration tests. State
+   clearly what you ran.
+7. **Security** — never log credentials/tokens, never commit secrets, validate all input server-side, and add
+   authorization attributes/policies to new endpoints.
+8. **Commits** — conventional, imperative subject lines (for example `feat(issues): add reopen window validation`);
+   keep changes focused.
+9. **Documentation** — update README/docs when behaviour, configuration or setup changes.
+
+---
+
+*CivicPulse — built as a serious, maintainable portfolio project. Actual verification status is documented above;
+nothing is claimed to be tested or deployed unless it was executed.*
