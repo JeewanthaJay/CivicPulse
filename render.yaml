@@ -1,4 +1,7 @@
-# Render Blueprint for CivicPulse.
+# Render Blueprint for CivicPulse (optional alternative).
+#
+# Note (2026-12-31): Render's API rejected free Postgres/web-service creation with 402 Payment Required because the
+# workspace has no payment method on file. The live demo therefore runs on Railway (see README "Deployment").
 #
 # One-click deploy: https://render.com/deploy?repo=https://github.com/JeewanthaJay/CivicPulse
 #

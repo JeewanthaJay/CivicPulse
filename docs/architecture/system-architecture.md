@@ -406,29 +406,35 @@ flowchart LR
 - Backups: back up the `postgres-data` volume (logical dump recommended) and the `backend-uploads` volume together.
 - Logs: container stdout via Docker logging driver plus the `backend-logs` volume.
 
-### Hosted demo topology (Vercel + tunneled API)
+### Hosted demo topology (Vercel + Railway API + Railway PostgreSQL)
 
 The public demo at `https://civicpulse-kappa.vercel.app` keeps the Vercel/Compose single-origin model for REST calls
-while sending the SignalR hub directly to the backend origin:
+while sending the SignalR hub directly to the Railway backend origin:
 
 ```mermaid
 flowchart LR
     B["Browser"] -->|SPA assets| V["Vercel CDN<br/>civicpulse project"]
     B -->|"/api/*, /uploads/*, /health"| V
-    V -->|"vercel.json rewrites"| T["Cloudflare Quick Tunnel"]
-    B -->|"WSS /hubs/notifications<br/>(VITE_SIGNALR_URL)"| T
-    T --> API["ASP.NET Core 10 API<br/>Docker / host process"]
-    API --> PG[("PostgreSQL 17")]
+    V -->|"vercel.json rewrites"| API["Railway · civicpulse-api<br/>ASP.NET Core 10 Docker service"]
+    B -->|"WSS /hubs/notifications<br/>(VITE_SIGNALR_URL)"| API
+    API -->|"private network"| PG[("Railway PostgreSQL<br/>Postgres service + 0.5 GB volume")]
 ```
 
 - **Why the hub bypasses the proxy:** Vercel rewrites do not forward WebSocket upgrades, so `VITE_SIGNALR_URL` points
-  the SignalR client directly at the API origin. The API's CORS policy allows the Vercel origin with credentials, and
-  the JWT for the WebSocket handshake travels in the `access_token` query string because browsers cannot set an
-  `Authorization` header on WebSocket upgrades.
-- **Single origin for REST:** `/api` stays proxied so the `SameSite=Strict` refresh cookie remains first-party.
-- **Permanent hosting:** `render.yaml` provisions a Render PostgreSQL database and a Docker web service from the same
-  `backend/Dockerfile` (listens on `$PORT`, health check `/health`, auto-generated JWT signing key). After the
-  Blueprint is applied, point the Vercel rewrites and `VITE_SIGNALR_URL` at `https://<service>.onrender.com`.
-- **Constraints:** the tunnel URL is ephemeral, the backend host must stay online, and uploaded files are stored on
-  local disk. For a production deployment use a managed PostgreSQL instance, persistent/object storage for uploads
-  and a SignalR backplane (Redis) if the API is scaled beyond one replica.
+  the SignalR client directly at the Railway API origin
+  (`https://civicpulse-api-production-a58a0358.up.railway.app/hubs/notifications`). The API's CORS policy allows the
+  Vercel origin with credentials, and the JWT for the WebSocket handshake travels in the `access_token` query string
+  because browsers cannot set an `Authorization` header on WebSocket upgrades.
+- **Single origin for REST:** `/api` stays proxied through Vercel so the `SameSite=Strict` refresh cookie remains
+  first-party. The API service receives forwarded headers (`ReverseProxy__Enabled=true`) so the cookie stays `Secure`.
+- **Backend deployment:** the Railway project `civicpulse` contains the `Postgres` service and the `civicpulse-api`
+  Docker service built from `backend/Dockerfile` (root directory `backend`, health check `/health`, port `$PORT` or
+  `8080`). Environment variables configure the Postgres connection string via Railway reference variables, the JWT
+  signing key, the seeded administrator, CORS (`App__ClientUrl` / `Cors__AllowedOrigins__0`), rate limits and upload
+  path. Deployments are pushed with `railway up`.
+- **Alternative blueprint:** `render.yaml` describes the same topology on Render (PostgreSQL + Docker web service).
+  It is not applied because Render currently requires a payment method on file even for free resources.
+- **Constraints:** Railway's free plan sleeps services after roughly 5–10 minutes of outbound inactivity and wakes
+  them on the next request; the API container's filesystem is ephemeral, so uploaded images are lost on redeploy or
+  restart (the single 0.5 GB free volume is used by PostgreSQL). For a production deployment use persistent/object
+  storage for uploads and a SignalR backplane (Redis) if the API is scaled beyond one replica.

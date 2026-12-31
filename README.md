@@ -48,7 +48,7 @@ thresholds are configuration, so the platform is ready to be adapted for any mun
 | **GitHub repository** | https://github.com/JeewanthaJay/CivicPulse |
 | **CI (GitHub Actions)** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — backend build + 143 tests, frontend typecheck + build, Docker image builds |
 | **Frontend hosting** | Vercel project `civicpulse` (Root Directory `frontend`), auto-deployed from `main` |
-| **Backend hosting** | ASP.NET Core 10 API + PostgreSQL 17.12 exposed through a free Cloudflare Quick Tunnel; `render.yaml` is a one-click Render Blueprint for a permanent free host |
+| **Backend hosting** | Railway free plan: Docker service `civicpulse-api` (ASP.NET Core 10, health check `/health`) + managed PostgreSQL in project `civicpulse`; public origin `https://civicpulse-api-production-a58a0358.up.railway.app` |
 
 **How the live wiring works**
 
@@ -56,30 +56,32 @@ thresholds are configuration, so the platform is ready to be adapted for any mun
 flowchart LR
     B["Browser<br/>https://civicpulse-kappa.vercel.app"] -->|"/ (static SPA)"| V["Vercel CDN"]
     B -->|"/api, /uploads, /health"| V
-    V -->|"vercel.json rewrites"| T["Cloudflare Quick Tunnel<br/>(free, no account)"]
-    B -->|"WSS /hubs/notifications<br/>VITE_SIGNALR_URL"| T
-    T --> API["ASP.NET Core 10 API<br/>localhost:5080"]
-    API --> PG[("PostgreSQL 17.12<br/>localhost:5432")]
-    API --- UP[("uploads folder")]
+    V -->|"vercel.json rewrites"| API["Railway · civicpulse-api<br/>ASP.NET Core 10 Docker service"]
+    B -->|"WSS /hubs/notifications<br/>VITE_SIGNALR_URL"| API
+    API -->|"private network"| PG[("Railway PostgreSQL<br/>Postgres service")]
+    API --- UP[("ephemeral uploads")]
 ```
 
-- Vercel serves the React SPA and proxies `/api/*`, `/uploads/*` and `/health` to the backend. Keeping these on one
-  origin means the `HttpOnly; SameSite=Strict` refresh cookie keeps working in every browser.
-- Vercel rewrites do not forward WebSocket upgrades, so the SignalR hub connects directly to the backend origin via
-  the optional `VITE_SIGNALR_URL` build variable; the Vercel origin is listed in `Cors__AllowedOrigins__0`.
-- `frontend/vercel.json` contains the proxy destinations, and `render.yaml` defines a free Render PostgreSQL database
-  plus a Docker web service (`civicpulse-api-jeewanthajay`) for a permanent backend once the Blueprint is applied in a
-  Render account: **https://render.com/deploy?repo=https://github.com/JeewanthaJay/CivicPulse** (enter an admin
-  password when prompted, then point `frontend/vercel.json` and `VITE_SIGNALR_URL` at the resulting
-  `https://<service>.onrender.com` URL).
+- Vercel serves the React SPA and proxies `/api/*`, `/uploads/*` and `/health` to the Railway backend. Keeping these
+  on one origin means the `HttpOnly; SameSite=Strict` refresh cookie keeps working in every browser.
+- Vercel rewrites do not forward WebSocket upgrades, so the SignalR hub connects directly to the Railway backend via
+  the `VITE_SIGNALR_URL` build variable (`https://civicpulse-api-production-a58a0358.up.railway.app/hubs/notifications`);
+  the Vercel origin is listed in `Cors__AllowedOrigins__0` on the API.
+- `frontend/vercel.json` holds the proxy destinations. The Railway API service is built from `backend/Dockerfile`
+  (root directory `backend`) and gets its database connection from Railway reference variables to the `Postgres`
+  service; JWT signing key, seeded administrator, CORS origin, forwarded headers and upload path are service variables.
+- `render.yaml` is kept as an optional Render Blueprint alternative; it is not used by the live demo (Render currently
+  requires a payment method on file even for free-plan resources).
 
 > **Demo caveats — please read**
-> - The demo backend runs on the development machine and is reachable only while that machine is online and the local
->   PostgreSQL, API and tunnel processes are running. It is a live showcase, not an SLA-backed service.
-> - The Quick Tunnel hostname is random and changes when the tunnel restarts. If it changes, update the four
->   destinations in `frontend/vercel.json` and the `VITE_SIGNALR_URL` Vercel environment variable, then push to `main`.
-> - Uploaded images live on local disk; free Render services also have an ephemeral filesystem, so attach a persistent
->   disk or object storage for production.
+> - Railway runs on a **free plan** ($5 monthly usage credit, no credit card). Container services sleep after roughly
+>   5–10 minutes without outbound traffic and wake on the next request, so the first request after a quiet period can
+>   take tens of seconds. It is a live showcase, not an SLA-backed service.
+> - PostgreSQL data is stored on Railway's 0.5 GB volume and persists across restarts. The API container's filesystem
+>   is **ephemeral**: uploaded issue images are lost whenever the API service is rebuilt or restarted (the free plan's
+>   single volume is used by Postgres). Use object storage for production.
+> - The backend service is deployed and redeployed with the Railway CLI from this repository; pushing to GitHub does not
+>   yet auto-deploy the backend unless the Railway GitHub integration is connected for the service.
 > - Email (SMTP) is not configured on the demo, so "forgot password" does not send mail.
 > - The demo database contains test reports and accounts created during verification; treat its data as disposable.
 
@@ -608,14 +610,23 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
   `frontend`, framework Vite). Pushes to `main` deploy automatically. `frontend/vercel.json` rewrites `/api/*`,
   `/uploads/*` and `/health` to the backend origin and falls back to `/index.html` for SPA routes. Production
   environment variable `VITE_SIGNALR_URL` points the SignalR hub directly at the backend.
-- **Backend — Render Blueprint (prepared):** [`render.yaml`](render.yaml) creates a free PostgreSQL database and a
-  Docker web service (`civicpulse-api-jeewanthajay`, health check `/health`, auto-generated JWT signing key,
-  `Seed__AdminPassword` entered in the dashboard). The backend Dockerfile listens on `$PORT` when the platform
-  provides one and defaults to `8080` for Docker Compose.
-- **Backend — current live demo:** the API and PostgreSQL 17.12 run on the development machine and are published
-  through a free Cloudflare Quick Tunnel. The Vercel rewrites and `VITE_SIGNALR_URL` currently target that tunnel URL.
-  Because the hostname is ephemeral, a permanent free deployment means applying `render.yaml` and replacing the
-  tunnel URL in `frontend/vercel.json` and `VITE_SIGNALR_URL` with the Render service URL.
+- **Backend — Railway (current live deployment):** Railway project `civicpulse` contains two services:
+  - `Postgres` — Railway managed PostgreSQL with a 0.5 GB volume.
+  - `civicpulse-api` — Docker build of `backend/Dockerfile` (root directory `backend`, health check `GET /health` on
+    port `8080`, restart on failure, free plan). The Dockerfile already listens on `$PORT` when the platform provides
+    one and defaults to `8080` for Docker Compose.
+  - Service variables: `ConnectionStrings__DefaultConnection` (built from `Postgres` reference variables `PGHOST`,
+    `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` over Railway's private network), `Jwt__SigningKey` (generated,
+    never in the repo), `Jwt__Issuer`, `Jwt__Audience`, `Seed__AdminEmail` / `Seed__AdminPassword`, `App__ClientUrl`,
+    `Cors__AllowedOrigins__0`, `ReverseProxy__Enabled=true`, `RateLimiting__AuthPermitsPerMinute=10`,
+    `Storage__UploadPath=/app/uploads` and `ASPNETCORE_ENVIRONMENT=Production`.
+  - Public origin `https://civicpulse-api-production-a58a0358.up.railway.app`; Vercel rewrites in
+    `frontend/vercel.json` and Vercel production env `VITE_SIGNALR_URL` point at it. Redeploy backend changes with
+    `railway up . --path-as-root --service civicpulse-api` after linking the project (`railway link`).
+- **Alternative — Render Blueprint (not applied):** [`render.yaml`](render.yaml) still describes a free Render
+  PostgreSQL database plus Docker web service (`civicpulse-api-jeewanthajay`) with the same `backend/Dockerfile`.
+  Render's API returned `402 Payment Required` for free resources because the workspace has no payment method, so
+  the live demo uses Railway instead.
 
 ---
 
@@ -681,23 +692,36 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
   passed on every push (`52946330394`, `52946817577`, `52948876640`, and the run for `51f45f8`). The `docker` job
   builds both Dockerfiles in CI.
 
-*Live runtime against PostgreSQL 17.12*
+*Live runtime on Railway (current deployment)*
 
-- The API was started in `Production` mode on the host against a real PostgreSQL 17.12 server; startup migrations
-  and seeding completed and `GET /health` reported `database: Healthy`.
-- Full workflow exercised through the Vercel proxy (`https://civicpulse-kappa.vercel.app`), all assertions passing:
-  health; SPA fallback routes; admin login with refresh cookie; staff user creation; citizen registration; category
-  and department lookups; issue creation (`CP-2026-000001`); multipart PNG upload and retrieval through `/uploads`;
-  comment; status transitions `Submitted → UnderReview → Approved` (admin), assignment to a staff member
-  (`Assigned`), `Assigned → InProgress → Resolved` (staff); reporter resolution confirmation; notifications;
-  history; map (privacy-rounded point + density cell); paged issue list; admin dashboard; refresh-token rotation via
-  cookie; SignalR negotiate; logout cookie clearing.
-- **Browser walkthrough (Chromium)** on the live link: landing page, login as administrator, admin dashboard with
-  charts, session restored after a full page reload through the refresh cookie, issue detail page with uploaded
-  image and OpenStreetMap tiles, community map with Leaflet markers, admin users page and system settings page.
-- **Real-time**: with the admin dashboard open, a citizen report (`CP-2026-000002`) submitted via the API appeared
-  in the page without reloading — the unread badge went `1 → 2` and a "New issue reported" toast arrived over the
-  SignalR WebSocket connected directly to the backend origin.
+- Railway project `civicpulse` hosts the `Postgres` service and the `civicpulse-api` Docker service built from
+  `backend/Dockerfile` (root directory `backend`, health check `/health`). The deploy log showed all EF Core
+  migrations applied, roles/departments/categories/settings and the bootstrap administrator seeded, then
+  `Now listening on: http://[::]:8080`, `Application started`, and `HTTP GET /health responded 200`; the Railway
+  deployment reached `SUCCESS`.
+- `https://civicpulse-api-production-a58a0358.up.railway.app/health` returned `200` with `database: Healthy`; direct
+  admin login returned `200` with a refresh cookie; a CORS preflight from the Vercel origin returned `204` with
+  matching `Access-Control-Allow-Origin` and credentials allowed.
+- After the Vercel production deployment for commit `a568c51` became `READY`, the full workflow was exercised through
+  the Vercel proxy (`https://civicpulse-kappa.vercel.app`), all assertions passing: health; SPA fallback routes;
+  admin login with refresh cookie; staff user creation; citizen registration; category and department lookups; issue
+  creation (`CP-2026-000001`); multipart PNG upload and retrieval through `/uploads`; comment; status transitions
+  `Submitted → UnderReview → Approved` (admin), assignment to a staff member (`Assigned`),
+  `Assigned → InProgress → Resolved` (staff); reporter resolution confirmation; notifications; history; map
+  (privacy-rounded point + density cell); paged issue list; admin dashboard; refresh-token rotation via cookie;
+  SignalR negotiate; logout cookie clearing.
+- **Browser walkthrough (Chromium)** on the live link against the Railway backend: admin login, admin dashboard with
+  charts showing the seeded issue, session restored after a full page reload through the refresh cookie, and the
+  live SignalR WebSocket connected to `wss://civicpulse-api-production-a58a0358.up.railway.app/hubs/notifications`
+  (negotiate + WebSocket seen in the browser network log).
+- **Real-time**: while the admin dashboard was open, a citizen report (`CP-2026-000002`) submitted through the live
+  API appeared without reloading — the dashboard's `TOTAL ISSUES` counter changed from `1` to `2` after the SignalR
+  event. On the earlier tunnel-hosted run the same flow also updated the unread badge `1 → 2` and showed the
+  "New issue reported" toast.
+- Earlier in the session the same API build was also run locally in `Production` against PostgreSQL 17.12 and the
+  same browser walkthrough (issue detail with uploaded image and OpenStreetMap tiles, community map with Leaflet
+  markers, admin users and settings pages, toast/badge real-time update) was verified; the committed screenshots
+  were captured from that live demo.
 
 **Not verified (honest gaps):**
 
@@ -706,12 +730,13 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
 - **Local `docker compose up` and local Docker image builds** — the Docker daemon was not running on this machine.
   Both images were built successfully in GitHub Actions, and the Compose definition was validated with
   `docker compose config`, but the containerised stack was not started locally.
-- **Render deployment** — `render.yaml` has not been applied (no Render account access in this environment); the live
-  backend currently runs through the Cloudflare Quick Tunnel described in [Live demo](#live-demo).
+- **Render Blueprint** — `render.yaml` was not applied because Render's API rejected free resource creation with
+  `402 Payment Required` (a payment method is required on the workspace). Railway is used instead.
 - **Rate-limit 429 responses in the live environment** — covered by integration tests, not triggered against the
   live deployment (auth limit is 10/min by default).
-- **Durability of the demo** — the tunnel and local processes are not supervised; a machine restart or tunnel expiry
-  takes the backend offline until they are restarted and the proxy URL is updated.
+- **Railway free-plan limits** — the 5–10 minute idle sleep / cold-start timing was not benchmarked, and the backend's
+  push-to-deploy GitHub integration is not connected (the API service was deployed with `railway up`). Uploaded files
+  are stored on the API container's ephemeral filesystem and will not survive a redeploy or restart.
 
 ---
 
