@@ -24,7 +24,10 @@ export const NOTIFICATIONS_CHANGED_EVENT = 'civicpulse:notifications-changed';
 /** Fired when a realtime notification arrives, so open pages can refresh their data. */
 export const NOTIFICATION_RECEIVED_EVENT = 'civicpulse:notification-received';
 
-const HUB_URL = `${API_PREFIX.replace(/\/api\/v1$/, '')}/hubs/notifications`;
+// VITE_SIGNALR_URL optionally points the realtime hub at a different origin than the REST API.
+// This is useful when /api is reverse-proxied (so the refresh cookie stays first-party) but the
+// proxy does not support WebSocket upgrades, so the hub connects directly to the backend instead.
+const HUB_URL = import.meta.env.VITE_SIGNALR_URL?.replace(/\/+$/, '') || `${API_PREFIX.replace(/\/api\/v1$/, '')}/hubs/notifications`;
 
 interface NotificationContextValue {
   unreadCount: number;
