@@ -4,19 +4,19 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://owner-agencies-yours-superintendent.trycloudflare.com/api/:path*"
+      "destination": "https://civicpulse-api-production-a58a0358.up.railway.app/api/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "https://owner-agencies-yours-superintendent.trycloudflare.com/uploads/:path*"
+      "destination": "https://civicpulse-api-production-a58a0358.up.railway.app/uploads/:path*"
     },
     {
       "source": "/hubs/:path*",
-      "destination": "https://owner-agencies-yours-superintendent.trycloudflare.com/hubs/:path*"
+      "destination": "https://civicpulse-api-production-a58a0358.up.railway.app/hubs/:path*"
     },
     {
       "source": "/health",
-      "destination": "https://owner-agencies-yours-superintendent.trycloudflare.com/health"
+      "destination": "https://civicpulse-api-production-a58a0358.up.railway.app/health"
     },
     {
       "source": "/(.*)",
