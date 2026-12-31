@@ -27,8 +27,9 @@ RUN dotnet publish src/CivicPulse.API/CivicPulse.API.csproj \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
-ENV ASPNETCORE_URLS=http://+:8080 \
-    ASPNETCORE_ENVIRONMENT=Production \
+# The container listens on $PORT when the platform provides one (Render, Railway, etc.) and defaults to 8080
+# for Docker Compose and direct `docker run`. The ENTRYPOINT below passes the resolved URL to ASP.NET Core.
+ENV ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_EnableDiagnostics=0 \
     Storage__UploadPath=/app/uploads
 
@@ -45,6 +46,8 @@ USER $APP_UID
 EXPOSE 8080
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
-    CMD curl -fsS http://localhost:8080/health || exit 1
+    CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/health" || exit 1
 
-ENTRYPOINT ["dotnet", "CivicPulse.API.dll"]
+# Shell form is intentional: it expands ${PORT:-8080} at container start and exec hands PID 1 to dotnet so
+# termination signals are handled correctly.
+ENTRYPOINT ["sh", "-c", "exec dotnet CivicPulse.API.dll --urls http://+:${PORT:-8080}"]

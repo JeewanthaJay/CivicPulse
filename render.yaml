@@ -1,0 +1,67 @@
+# Render Blueprint for CivicPulse.
+#
+# One-click deploy: https://render.com/deploy?repo=https://github.com/JeewanthaJay/CivicPulse
+#
+# Creates:
+#   - a PostgreSQL database (free plan)
+#   - the ASP.NET Core 10 API as a Docker web service (free plan)
+#
+# After the Blueprint is applied, copy the API's public URL (https://<service-name>.onrender.com) and make sure
+# it matches the proxy destinations in frontend/vercel.json. The Vercel web app proxies /api, /hubs, /uploads and
+# /health to this service so the browser keeps a single origin and the SameSite=Strict refresh cookie works.
+#
+# Notes:
+#   - Free Render services spin down after inactivity; the first request afterwards takes roughly 30-60 seconds.
+#   - Free Render web services have an ephemeral filesystem: uploaded images and log files are lost on redeploy/restart.
+#   - Free Render PostgreSQL instances expire after a limited period. For a permanent deployment use a paid plan or an
+#     external managed PostgreSQL (Neon, Supabase) and set ConnectionStrings__DefaultConnection manually.
+databases:
+  - name: civicpulse-db
+    databaseName: civicpulse
+    user: civicpulse
+    plan: free
+    region: singapore
+
+services:
+  - type: web
+    name: civicpulse-api-jeewanthajay
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ConnectionStrings__DefaultConnection
+        fromDatabase:
+          name: civicpulse-db
+          property: connectionString
+      # Render generates a cryptographically random signing key; it is never stored in the repository.
+      - key: Jwt__SigningKey
+        generateValue: true
+      - key: Jwt__Issuer
+        value: CivicPulse
+      - key: Jwt__Audience
+        value: CivicPulse.Client
+      - key: Jwt__AccessTokenMinutes
+        value: "15"
+      - key: Jwt__RefreshTokenDays
+        value: "7"
+      # Bootstrap administrator. The email is fixed; the password is entered in the Render dashboard during setup
+      # (it must contain upper, lower, digit and symbol and be at least 8 characters).
+      - key: Seed__AdminEmail
+        value: admin@civicpulse.local
+      - key: Seed__AdminPassword
+        sync: false
+      # The API runs behind Render's TLS-terminating proxy and Vercel's proxy, so forwarded headers are trusted.
+      - key: ReverseProxy__Enabled
+        value: "true"
+      - key: App__ClientUrl
+        value: https://civicpulse-kappa.vercel.app
+      - key: Cors__AllowedOrigins__0
+        value: https://civicpulse-kappa.vercel.app
+      - key: RateLimiting__AuthPermitsPerMinute
+        value: "10"
+      - key: Storage__UploadPath
+        value: /app/uploads
