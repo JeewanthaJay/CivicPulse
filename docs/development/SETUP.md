@@ -299,9 +299,15 @@ npm run build
 - Node 22.20.0 / npm 9.8.1: `npm run typecheck` and `npm run build` succeeded.
 - `dotnet ef migrations script --idempotent` succeeded (20 tables, 39 indexes).
 - `docker compose --env-file .env.example config --quiet` succeeded.
-- **Not run there:** live PostgreSQL, Docker image builds/`docker compose up`, real SMTP delivery and a browser
-  end-to-end walkthrough, because no database server or Docker daemon was available. Treat those as steps to
-  verify on your machine after setup.
+- Live PostgreSQL 17.12 path: the API was also started in Production mode against a real PostgreSQL 17.12 server
+  (migrations and seeding applied on startup, `/health` reported the database healthy) and the full
+  register → report → upload → approve → assign → resolve → confirm workflow was exercised through the deployed
+  Vercel link, including the SignalR WebSocket notification and a Chromium browser walkthrough.
+- GitHub Actions CI passed on every push: backend build + tests, frontend typecheck + build, and Docker image builds
+  for both Dockerfiles.
+- **Still not run:** local `docker compose up` / local Docker image builds (the Docker daemon was unavailable on the
+  development machine; images were built in CI) and real SMTP email delivery. See
+  [Current verification status](../../README.md#current-verification-status) for the full list.
 
 ---
 

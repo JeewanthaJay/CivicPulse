@@ -405,3 +405,30 @@ flowchart LR
   HTTPS is used.
 - Backups: back up the `postgres-data` volume (logical dump recommended) and the `backend-uploads` volume together.
 - Logs: container stdout via Docker logging driver plus the `backend-logs` volume.
+
+### Hosted demo topology (Vercel + tunneled API)
+
+The public demo at `https://civicpulse-kappa.vercel.app` keeps the Vercel/Compose single-origin model for REST calls
+while sending the SignalR hub directly to the backend origin:
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|SPA assets| V["Vercel CDN<br/>civicpulse project"]
+    B -->|"/api/*, /uploads/*, /health"| V
+    V -->|"vercel.json rewrites"| T["Cloudflare Quick Tunnel"]
+    B -->|"WSS /hubs/notifications<br/>(VITE_SIGNALR_URL)"| T
+    T --> API["ASP.NET Core 10 API<br/>Docker / host process"]
+    API --> PG[("PostgreSQL 17")]
+```
+
+- **Why the hub bypasses the proxy:** Vercel rewrites do not forward WebSocket upgrades, so `VITE_SIGNALR_URL` points
+  the SignalR client directly at the API origin. The API's CORS policy allows the Vercel origin with credentials, and
+  the JWT for the WebSocket handshake travels in the `access_token` query string because browsers cannot set an
+  `Authorization` header on WebSocket upgrades.
+- **Single origin for REST:** `/api` stays proxied so the `SameSite=Strict` refresh cookie remains first-party.
+- **Permanent hosting:** `render.yaml` provisions a Render PostgreSQL database and a Docker web service from the same
+  `backend/Dockerfile` (listens on `$PORT`, health check `/health`, auto-generated JWT signing key). After the
+  Blueprint is applied, point the Vercel rewrites and `VITE_SIGNALR_URL` at `https://<service>.onrender.com`.
+- **Constraints:** the tunnel URL is ephemeral, the backend host must stay online, and uploaded files are stored on
+  local disk. For a production deployment use a managed PostgreSQL instance, persistent/object storage for uploads
+  and a SignalR backplane (Redis) if the API is scaled beyond one replica.

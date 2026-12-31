@@ -1,5 +1,7 @@
 # CivicPulse — Smart Community Issue Tracker
 
+[![CI](https://github.com/JeewanthaJay/CivicPulse/actions/workflows/ci.yml/badge.svg)](https://github.com/JeewanthaJay/CivicPulse/actions/workflows/ci.yml)
+
 > **Your Community. Your Voice. Real Change.**
 
 CivicPulse is a production-oriented community issue reporting and management platform. Residents report public
@@ -9,10 +11,13 @@ damaged public property — and municipal teams triage, assign, fix and close th
 The initial target market is **Sri Lanka**, but geography rules, departments, categories and duplicate-detection
 thresholds are configuration, so the platform is ready to be adapted for any municipality.
 
+**Live demo:** **https://civicpulse-kappa.vercel.app** · **Repository:** https://github.com/JeewanthaJay/CivicPulse
+
 ---
 
 ## Table of contents
 
+- [Live demo](#live-demo)
 - [Project overview](#project-overview)
 - [Main features](#main-features)
 - [Technology stack](#technology-stack)
@@ -32,6 +37,51 @@ thresholds are configuration, so the platform is ready to be adapted for any mun
 - [Engineering decisions](#engineering-decisions)
 - [Current verification status](#current-verification-status)
 - [Contribution guidelines](#contribution-guidelines)
+
+---
+
+## Live demo
+
+| What | Where |
+| --- | --- |
+| **Live app (SPA + API + PostgreSQL)** | **https://civicpulse-kappa.vercel.app** |
+| **GitHub repository** | https://github.com/JeewanthaJay/CivicPulse |
+| **CI (GitHub Actions)** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — backend build + 143 tests, frontend typecheck + build, Docker image builds |
+| **Frontend hosting** | Vercel project `civicpulse` (Root Directory `frontend`), auto-deployed from `main` |
+| **Backend hosting** | ASP.NET Core 10 API + PostgreSQL 17.12 exposed through a free Cloudflare Quick Tunnel; `render.yaml` is a one-click Render Blueprint for a permanent free host |
+
+**How the live wiring works**
+
+```mermaid
+flowchart LR
+    B["Browser<br/>https://civicpulse-kappa.vercel.app"] -->|"/ (static SPA)"| V["Vercel CDN"]
+    B -->|"/api, /uploads, /health"| V
+    V -->|"vercel.json rewrites"| T["Cloudflare Quick Tunnel<br/>(free, no account)"]
+    B -->|"WSS /hubs/notifications<br/>VITE_SIGNALR_URL"| T
+    T --> API["ASP.NET Core 10 API<br/>localhost:5080"]
+    API --> PG[("PostgreSQL 17.12<br/>localhost:5432")]
+    API --- UP[("uploads folder")]
+```
+
+- Vercel serves the React SPA and proxies `/api/*`, `/uploads/*` and `/health` to the backend. Keeping these on one
+  origin means the `HttpOnly; SameSite=Strict` refresh cookie keeps working in every browser.
+- Vercel rewrites do not forward WebSocket upgrades, so the SignalR hub connects directly to the backend origin via
+  the optional `VITE_SIGNALR_URL` build variable; the Vercel origin is listed in `Cors__AllowedOrigins__0`.
+- `frontend/vercel.json` contains the proxy destinations, and `render.yaml` defines a free Render PostgreSQL database
+  plus a Docker web service (`civicpulse-api-jeewanthajay`) for a permanent backend once the Blueprint is applied in a
+  Render account: **https://render.com/deploy?repo=https://github.com/JeewanthaJay/CivicPulse** (enter an admin
+  password when prompted, then point `frontend/vercel.json` and `VITE_SIGNALR_URL` at the resulting
+  `https://<service>.onrender.com` URL).
+
+> **Demo caveats — please read**
+> - The demo backend runs on the development machine and is reachable only while that machine is online and the local
+>   PostgreSQL, API and tunnel processes are running. It is a live showcase, not an SLA-backed service.
+> - The Quick Tunnel hostname is random and changes when the tunnel restarts. If it changes, update the four
+>   destinations in `frontend/vercel.json` and the `VITE_SIGNALR_URL` Vercel environment variable, then push to `main`.
+> - Uploaded images live on local disk; free Render services also have an ephemeral filesystem, so attach a persistent
+>   disk or object storage for production.
+> - Email (SMTP) is not configured on the demo, so "forgot password" does not send mail.
+> - The demo database contains test reports and accounts created during verification; treat its data as disposable.
 
 ---
 
@@ -228,6 +278,7 @@ CivicPulse/
 ├── frontend/
 │   ├── Dockerfile
 │   ├── nginx.conf
+│   ├── vercel.json
 │   ├── package.json
 │   ├── vite.config.ts
 │   └── src/
@@ -240,9 +291,11 @@ CivicPulse/
 │   ├── architecture/system-architecture.md
 │   ├── database/ERD.md
 │   ├── api/API-GUIDE.md
-│   └── development/SETUP.md
+│   ├── development/SETUP.md
+│   └── screenshots/
 ├── .github/workflows/ci.yml
 ├── docker-compose.yml
+├── render.yaml
 ├── .env.example
 ├── .gitignore
 └── README.md
@@ -252,25 +305,23 @@ CivicPulse/
 
 ## Screenshots
 
-> **Screenshots have not been captured yet.** No placeholder or mock-up images are presented as real UI.
-> The application is fully functional in a browser once the stack is running; capture the screens below and place
-> them in `docs/screenshots/` (referenced from this section) when preparing the portfolio repository.
+Real screenshots captured in Chromium from the live demo at https://civicpulse-kappa.vercel.app (signed in as the
+administrator, with one completed test report and one new citizen report in the database).
 
-Suggested captures:
+| Landing page (`/`) | Admin dashboard (`/dashboard`) |
+| --- | --- |
+| ![Landing page](docs/screenshots/landing.jpg) | ![Admin dashboard](docs/screenshots/admin-dashboard.jpg) |
 
-| File | Page | Suggested state |
-| --- | --- | --- |
-| `docs/screenshots/landing.png` | Landing page (`/`) | Desktop 1440×900 |
-| `docs/screenshots/report-issue.png` | Report an issue (`/issues/new`) | Map pin placed, duplicate suggestions visible |
-| `docs/screenshots/issue-detail.png` | Issue details (`/issues/:id`) | Status timeline + comments (staff view) |
-| `docs/screenshots/community-map.png` | Community map (`/map`) | Markers + filters |
-| `docs/screenshots/admin-dashboard.png` | Admin dashboard (`/dashboard`) | Charts populated from real data |
-| `docs/screenshots/manager-analytics.png` | Department analytics (`/analytics`) | Workload + trends |
-| `docs/screenshots/admin-settings.png` | System settings (`/admin/settings`) | Duplicate detection settings |
+| Issue details (`/issues/:id`) | Community map (`/map`) |
+| --- | --- |
+| ![Issue details](docs/screenshots/issue-detail.jpg) | ![Community map](docs/screenshots/community-map.jpg) |
 
-To populate realistic data, run the stack, create a citizen account, submit several issues across categories, and use
-the admin account (seeded from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`) to create staff and manager users and move
-issues through the workflow.
+| Admin — users (`/admin/users`) | Admin — system settings (`/admin/settings`) |
+| --- | --- |
+| ![Admin users](docs/screenshots/admin-users.jpg) | ![System settings](docs/screenshots/admin-settings.jpg) |
+
+The issue-details capture shows a small test PNG uploaded through the real multipart upload pipeline (served back
+through `/uploads/...`), the Leaflet/OpenStreetMap location map and the append-only status history.
 
 ---
 
@@ -375,6 +426,7 @@ Copy `frontend/.env.example` to `frontend/.env.local` if you need to override de
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | empty | Leave empty so the browser calls the same origin (Vite dev proxy or nginx proxy). The refresh cookie is `SameSite=Strict` and requires one origin. |
+| `VITE_SIGNALR_URL` | empty | Optional absolute hub URL (for example `https://api.example.com/hubs/notifications`). Set it when `/api` is proxied through a host that cannot forward WebSocket upgrades (as in the Vercel deployment); the backend origin must allow the SPA origin in `Cors:AllowedOrigins`. |
 | `VITE_DEV_BACKEND_URL` | `http://localhost:5080` | Backend target for the Vite dev server proxy only. |
 
 #### Docker Compose environment
@@ -547,8 +599,23 @@ Conventions:
 3. **Docker** (after both pass) — validate `docker compose --env-file .env.example config`, build backend and frontend
    images to prove the Dockerfiles work.
 
-The workflow has read-only repository permissions and uses concurrency cancellation for superseded runs. No
-deployment step exists yet — no environment is claimed to be deployed.
+The workflow has read-only repository permissions and uses concurrency cancellation for superseded runs. All three
+jobs passed on every push since the initial commit (first run `52946330394`, 2m14s).
+
+**Deployment**
+
+- **Frontend — Vercel:** the `civicpulse` project is connected to this repository (`main` = production, Root Directory
+  `frontend`, framework Vite). Pushes to `main` deploy automatically. `frontend/vercel.json` rewrites `/api/*`,
+  `/uploads/*` and `/health` to the backend origin and falls back to `/index.html` for SPA routes. Production
+  environment variable `VITE_SIGNALR_URL` points the SignalR hub directly at the backend.
+- **Backend — Render Blueprint (prepared):** [`render.yaml`](render.yaml) creates a free PostgreSQL database and a
+  Docker web service (`civicpulse-api-jeewanthajay`, health check `/health`, auto-generated JWT signing key,
+  `Seed__AdminPassword` entered in the dashboard). The backend Dockerfile listens on `$PORT` when the platform
+  provides one and defaults to `8080` for Docker Compose.
+- **Backend — current live demo:** the API and PostgreSQL 17.12 run on the development machine and are published
+  through a free Cloudflare Quick Tunnel. The Vercel rewrites and `VITE_SIGNALR_URL` currently target that tunnel URL.
+  Because the hostname is ephemeral, a permanent free deployment means applying `render.yaml` and replacing the
+  tunnel URL in `frontend/vercel.json` and `VITE_SIGNALR_URL` with the Render service URL.
 
 ---
 
@@ -599,33 +666,52 @@ deployment step exists yet — no environment is claimed to be deployed.
 
 ## Current verification status
 
-**Verified on 2026-12-31 in the development environment (Windows, .NET SDK 10.0.405 installed locally, Node 22.20.0,
-npm 9.8.1):**
+**Verified on 2026-12-31 (Windows, .NET SDK 10.0.405, Node 22.20.0, npm 9.8.1):**
 
-- `dotnet restore backend/CivicPulse.sln` — succeeded (single-threaded retry after flaky network).
+*Build, tests and CI*
+
+- `dotnet restore backend/CivicPulse.sln` — succeeded.
 - `dotnet build backend/CivicPulse.sln -c Debug` — **0 errors** (103 analyzer warnings, mostly `CA1848`/`CA1861`/
   `CA1873` logging and migration constant-array suggestions; no functional issues).
 - `dotnet test` — **103 unit + 40 integration passed, 0 failed, 0 skipped**.
-- `npm run build` in `frontend/` (runs `tsc -b` then `vite build`) — succeeded; route-level code splitting applied.
+- `npm run typecheck` and `npm run build` in `frontend/` — succeeded; route-level code splitting applied.
 - `dotnet ef migrations script --idempotent` — succeeded (20 tables, 39 indexes in generated SQL).
 - `docker compose --env-file .env.example config --quiet` — succeeded (valid Compose definition).
+- **GitHub Actions CI** — all three jobs (backend build + tests, frontend typecheck + build, Docker image builds)
+  passed on every push (`52946330394`, `52946817577`, `52948876640`, and the run for `51f45f8`). The `docker` job
+  builds both Dockerfiles in CI.
 
-**Not executed in this environment (be honest about it):**
+*Live runtime against PostgreSQL 17.12*
 
-- **PostgreSQL runtime path** — no PostgreSQL server was available locally, so migrations were validated by script
-  generation only; the API's Npgsql path was not run against a live database here. Integration tests run on SQLite
-  in-memory.
-- **Docker image builds and `docker compose up`** — the Docker daemon was not running on this machine (Docker CLI
-  present, Desktop/daemon absent). Dockerfiles and Compose were written and Compose config validated, but images
-  were not built or started here. The GitHub Actions `docker` job is designed to build both images on push.
-- **End-to-end browser walkthrough against a live API** — not performed here because the API could not be started
-  without PostgreSQL; frontend runtime rendering was verified only through the production build and static review.
-- **SMTP email delivery** — the email service is implemented but no real SMTP server was configured; in development
-  the reset link is returned/logged for convenience.
-- **CI workflow execution** — the workflow file has not run on GitHub yet.
+- The API was started in `Production` mode on the host against a real PostgreSQL 17.12 server; startup migrations
+  and seeding completed and `GET /health` reported `database: Healthy`.
+- Full workflow exercised through the Vercel proxy (`https://civicpulse-kappa.vercel.app`), all assertions passing:
+  health; SPA fallback routes; admin login with refresh cookie; staff user creation; citizen registration; category
+  and department lookups; issue creation (`CP-2026-000001`); multipart PNG upload and retrieval through `/uploads`;
+  comment; status transitions `Submitted → UnderReview → Approved` (admin), assignment to a staff member
+  (`Assigned`), `Assigned → InProgress → Resolved` (staff); reporter resolution confirmation; notifications;
+  history; map (privacy-rounded point + density cell); paged issue list; admin dashboard; refresh-token rotation via
+  cookie; SignalR negotiate; logout cookie clearing.
+- **Browser walkthrough (Chromium)** on the live link: landing page, login as administrator, admin dashboard with
+  charts, session restored after a full page reload through the refresh cookie, issue detail page with uploaded
+  image and OpenStreetMap tiles, community map with Leaflet markers, admin users page and system settings page.
+- **Real-time**: with the admin dashboard open, a citizen report (`CP-2026-000002`) submitted via the API appeared
+  in the page without reloading — the unread badge went `1 → 2` and a "New issue reported" toast arrived over the
+  SignalR WebSocket connected directly to the backend origin.
 
-To complete verification on a machine with Docker: `cp .env.example .env`, fill secrets, `docker compose up --build -d`,
-open `http://localhost:3000`, and walk through register → report → assign → resolve → confirm.
+**Not verified (honest gaps):**
+
+- **SMTP delivery** — no SMTP server was configured; the forgot/reset-password email path was not exercised against a
+  real mailbox (it is covered by integration tests only).
+- **Local `docker compose up` and local Docker image builds** — the Docker daemon was not running on this machine.
+  Both images were built successfully in GitHub Actions, and the Compose definition was validated with
+  `docker compose config`, but the containerised stack was not started locally.
+- **Render deployment** — `render.yaml` has not been applied (no Render account access in this environment); the live
+  backend currently runs through the Cloudflare Quick Tunnel described in [Live demo](#live-demo).
+- **Rate-limit 429 responses in the live environment** — covered by integration tests, not triggered against the
+  live deployment (auth limit is 10/min by default).
+- **Durability of the demo** — the tunnel and local processes are not supervised; a machine restart or tunnel expiry
+  takes the backend offline until they are restarted and the proxy URL is updated.
 
 ---
 

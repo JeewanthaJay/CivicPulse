@@ -682,7 +682,10 @@ is idempotent. A notification belonging to another user returns `404` (not `403`
 
 ### SignalR hub
 
-- URL: **`/hubs/notifications`** (through nginx/Vite proxy in browser deployments)
+- URL: **`/hubs/notifications`** (through nginx/Vite proxy in browser deployments). The frontend can also be pointed
+  at an absolute hub origin with the optional `VITE_SIGNALR_URL` build variable — used in the Vercel deployment
+  because Vercel rewrites cannot forward WebSocket upgrades; the SPA origin must then be present in
+  `Cors:AllowedOrigins`.
 - Authentication: `[Authorize]`; the JWT is accepted from the standard `Authorization` header or, for
   WebSocket/SSE handshakes only, from the **`access_token` query string** on `/hubs` paths.
 - Browser client:
