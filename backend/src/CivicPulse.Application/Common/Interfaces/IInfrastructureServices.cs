@@ -5,8 +5,9 @@ namespace CivicPulse.Application.Common.Interfaces;
 public interface IEmailService
 {
     /// <summary>
-    /// Sends a password-reset email and returns true when the message was handed to an SMTP server.
-    /// Implementations return false (and log the link instead) when email delivery is not configured.
+    /// Sends a password-reset email and returns true when the message was accepted by the configured provider
+    /// (SMTP server or HTTPS email API). Implementations return false when delivery is not configured or fails;
+    /// in Development only, the link is logged so the flow can still be exercised locally.
     /// </summary>
     Task<bool> SendPasswordResetAsync(string toEmail, string displayName, string resetLink, CancellationToken cancellationToken);
 }

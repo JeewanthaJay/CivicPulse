@@ -237,8 +237,9 @@ Request `{ "email": "nimali@example.com" }` → always `200 OK`, whether or not 
 ```
 
 `resetLink` (for example `http://localhost:5173/reset-password?email=...&token=...`) is populated **only** when
-the API runs in the `Development` environment and outbound email was not sent (no `Email:Host` configured). With
-SMTP configured the link is emailed instead. The link base URL comes from `App:ClientUrl`.
+the API runs in the `Development` environment and outbound email was not sent (no `Email:Resend:ApiKey` and no
+`Email:Host` configured). With Resend or SMTP configured the link is emailed instead and `resetLink` stays `null`.
+The link base URL comes from `App:ClientUrl`.
 
 #### `POST /api/v1/auth/reset-password`
 

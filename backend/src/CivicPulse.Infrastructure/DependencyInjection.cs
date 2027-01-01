@@ -10,6 +10,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace CivicPulse.Infrastructure;
 
@@ -53,7 +56,15 @@ public static class DependencyInjection
 
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<IFileStorage, LocalFileStorage>();
-        services.AddScoped<IEmailService, SmtpEmailService>();
+        // Prefer the HTTPS transactional email API (Resend) when configured; otherwise fall back to SMTP.
+        services.AddScoped<IEmailService>(provider =>
+        {
+            var emailOptions = provider.GetRequiredService<IOptions<EmailOptions>>();
+            var environment = provider.GetRequiredService<IHostEnvironment>();
+            return !string.IsNullOrWhiteSpace(emailOptions.Value.Resend.ApiKey)
+                ? new ResendEmailService(emailOptions, environment, provider.GetRequiredService<ILogger<ResendEmailService>>())
+                : new SmtpEmailService(emailOptions, environment, provider.GetRequiredService<ILogger<SmtpEmailService>>());
+        });
         services.AddScoped<ISettingsService, SettingsService>();
         services.AddScoped<IReferenceNumberGenerator, ReferenceNumberGenerator>();
         services.AddScoped<DatabaseInitializer>();

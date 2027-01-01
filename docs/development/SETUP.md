@@ -140,8 +140,21 @@ in Development. See the [configuration table](../../README.md#backend-configurat
 
 ### Optional: outbound email
 
-With `Email:Host` empty, password reset links are logged and (in Development only) returned by
-`POST /api/v1/auth/forgot-password` as `resetLink`. To send real email, configure:
+With neither provider configured, password reset links are logged and (in Development only) returned by
+`POST /api/v1/auth/forgot-password` as `resetLink`.
+
+**Option A — Resend HTTPS API (recommended; works on Railway/Render free plans, which block outbound SMTP).**
+Verify your sender domain in Resend, then configure:
+
+```bash
+dotnet user-secrets set "Email:Resend:ApiKey" "re_..."
+dotnet user-secrets set "Email:FromAddress" "no-reply@your-verified-domain"
+dotnet user-secrets set "Email:FromName" "CivicPulse"
+```
+
+When `Email:Resend:ApiKey` is set it takes precedence over SMTP.
+
+**Option B — SMTP fallback (when no Resend API key is set):**
 
 ```bash
 dotnet user-secrets set "Email:Host" "smtp.example.com"
@@ -294,7 +307,7 @@ npm run build
 
 ### What was verified in the build environment
 
-- .NET SDK 10.0.405 on Windows: `dotnet build` 0 errors (103 warnings), `dotnet test` **103 unit + 40 integration
+- .NET SDK 10.0.405 on Windows: `dotnet build` 0 errors (103 warnings), `dotnet test` **103 unit + 43 integration
   passed, 0 failed**.
 - Node 22.20.0 / npm 9.8.1: `npm run typecheck` and `npm run build` succeeded.
 - `dotnet ef migrations script --idempotent` succeeded (20 tables, 39 indexes).
@@ -305,9 +318,11 @@ npm run build
   Vercel link, including the SignalR WebSocket notification and a Chromium browser walkthrough.
 - GitHub Actions CI passed on every push: backend build + tests, frontend typecheck + build, and Docker image builds
   for both Dockerfiles.
+- Live forgot-password delivery through the Resend HTTPS API was verified end-to-end through the deployed Vercel link:
+  reset email received, reset link consumed, new password accepted, old password rejected.
 - **Still not run:** local `docker compose up` / local Docker image builds (the Docker daemon was unavailable on the
-  development machine; images were built in CI) and real SMTP email delivery. See
-  [Current verification status](../../README.md#current-verification-status) for the full list.
+  development machine; images were built in CI) and live SMTP fallback delivery (the SMTP path is covered by tests and
+  configuration only). See [Current verification status](../../README.md#current-verification-status) for the full list.
 
 ---
 

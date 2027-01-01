@@ -56,6 +56,7 @@ services:
       Storage__UploadPath: /app/uploads
       Storage__RequestPath: /uploads
       RateLimiting__AuthPermitsPerMinute: ${AUTH_PERMITS_PER_MINUTE:-10}
+      Email__Resend__ApiKey: ${EMAIL_RESEND_API_KEY:-}
       Email__Host: ${EMAIL_HOST:-}
       Email__Port: ${EMAIL_PORT:-587}
       Email__UserName: ${EMAIL_USERNAME:-}

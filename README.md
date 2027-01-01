@@ -46,7 +46,7 @@ thresholds are configuration, so the platform is ready to be adapted for any mun
 | --- | --- |
 | **Live app (SPA + API + PostgreSQL)** | **https://civicpulse-kappa.vercel.app** |
 | **GitHub repository** | https://github.com/JeewanthaJay/CivicPulse |
-| **CI (GitHub Actions)** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — backend build + 143 tests, frontend typecheck + build, Docker image builds |
+| **CI (GitHub Actions)** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — backend build + 146 tests, frontend typecheck + build, Docker image builds |
 | **Frontend hosting** | Vercel project `civicpulse` (Root Directory `frontend`), auto-deployed from `main` |
 | **Backend hosting** | Railway free plan: Docker service `civicpulse-api` (ASP.NET Core 10, health check `/health`) + managed PostgreSQL in project `civicpulse`; public origin `https://civicpulse-api-production-a58a0358.up.railway.app` |
 
@@ -82,7 +82,10 @@ flowchart LR
 >   single volume is used by Postgres). Use object storage for production.
 > - The backend service is deployed and redeployed with the Railway CLI from this repository; pushing to GitHub does not
 >   yet auto-deploy the backend unless the Railway GitHub integration is connected for the service.
-> - Email (SMTP) is not configured on the demo, so "forgot password" does not send mail.
+> - Forgot-password email is sent through the **Resend HTTPS API** from `no-reply@civicpulse.cloud-url.net`
+>   (Railway's free plan blocks outbound SMTP). Resend's free tier allows 100 emails/day (3,000/month), so heavy
+>   testing can hit the daily limit; delivery failures are handled gracefully and never reveal whether an account
+>   exists.
 > - The demo database contains test reports and accounts created during verification; treat its data as disposable.
 
 ---
@@ -211,7 +214,7 @@ flowchart TB
     subgraph INFRA["CivicPulse.Infrastructure"]
         EF["EF Core AppDbContext + configurations + migrations"]
         IDN["Identity stores, JWT + refresh token services"]
-        FS["Local file storage, SMTP email, settings service"]
+        FS["Local file storage, Resend/SMTP email, settings service"]
     end
 
     PG[("PostgreSQL")]
@@ -247,7 +250,7 @@ backend/src/
   CivicPulse.Application/    Features/{Auth,Issues,Assignments,Admin,Dashboards,Notifications,Lookups}, DTOs, validators,
                              interfaces, common services (duplicate detection, notifications, audit, image inspection)
   CivicPulse.Infrastructure/ AppDbContext, EF configurations, migrations, DatabaseInitializer (seed), JWT service,
-                             refresh token hashing helpers, local file storage, SMTP email, settings service
+                             refresh token hashing helpers, local file storage, Resend + SMTP email, settings service
   CivicPulse.API/            Controllers, Program.cs pipeline, middleware, SignalR hub, health check, Swagger
 ```
 
@@ -404,7 +407,8 @@ Double underscores (`__`) map to nested configuration sections in environment va
 | `Cors:AllowedOrigins` | `Cors__AllowedOrigins__0`, `__1`, … | No | `http://localhost:5173` in development; set to the deployed web origin. |
 | `Storage:UploadPath` | `Storage__UploadPath` | No | `uploads` relative to content root, or absolute. |
 | `Storage:RequestPath` | `Storage__RequestPath` | No | `/uploads` |
-| `Email:Host`, `Port`, `UserName`, `Password`, `FromAddress`, `FromName`, `UseStartTls` | `Email__Host`, … | No | When `Email:Host` is empty, reset links are logged / returned only in Development. |
+| `Email:Resend:ApiKey` / `Email:Resend:ApiUrl` | `Email__Resend__ApiKey` / `Email__Resend__ApiUrl` | No | HTTPS transactional email via [Resend](https://resend.com). When the API key is set it takes precedence over SMTP; default URL `https://api.resend.com/emails`. The sender domain must be verified in Resend. |
+| `Email:Host`, `Port`, `UserName`, `Password`, `FromAddress`, `FromName`, `UseStartTls` | `Email__Host`, … | No | SMTP fallback used when no Resend API key is set. When neither provider is configured, reset links are logged / returned only in Development. |
 | `RateLimiting:AuthPermitsPerMinute` | `RateLimiting__AuthPermitsPerMinute` | No | `10` per IP per minute on auth endpoints. |
 | `ReverseProxy:Enabled` | `ReverseProxy__Enabled` | No | `true` in Docker so forwarded headers from nginx are honoured. |
 | `Database:SkipInitialization` | `Database__SkipInitialization` | No | `false`; set `true` to skip migrate/seed (e.g. when migrations run separately). |
@@ -619,7 +623,10 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
     `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` over Railway's private network), `Jwt__SigningKey` (generated,
     never in the repo), `Jwt__Issuer`, `Jwt__Audience`, `Seed__AdminEmail` / `Seed__AdminPassword`, `App__ClientUrl`,
     `Cors__AllowedOrigins__0`, `ReverseProxy__Enabled=true`, `RateLimiting__AuthPermitsPerMinute=10`,
-    `Storage__UploadPath=/app/uploads` and `ASPNETCORE_ENVIRONMENT=Production`.
+    `Storage__UploadPath=/app/uploads`, `Email__Resend__ApiKey` (secret, never committed), `Email__FromAddress`
+    (`no-reply@civicpulse.cloud-url.net`), `Email__FromName=CivicPulse` and `ASPNETCORE_ENVIRONMENT=Production`.
+    Outbound email uses Resend's HTTPS API because Railway's free plan blocks outbound SMTP; the sending domain is
+    verified in Resend with DKIM/SPF records hosted on the free ClouDNS zone `civicpulse.cloud-url.net`.
   - Public origin `https://civicpulse-api-production-a58a0358.up.railway.app`; Vercel rewrites in
     `frontend/vercel.json` and Vercel production env `VITE_SIGNALR_URL` point at it. Redeploy backend changes with
     `railway up . --path-as-root --service civicpulse-api` after linking the project (`railway link`).
@@ -677,14 +684,15 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
 
 ## Current verification status
 
-**Verified on 2026-12-31 (Windows, .NET SDK 10.0.405, Node 22.20.0, npm 9.8.1):**
+**Verified on 2026-12-31 – 2027-01-01 (Windows, .NET SDK 10.0.405, Node 22.20.0, npm 9.8.1):**
 
 *Build, tests and CI*
 
 - `dotnet restore backend/CivicPulse.sln` — succeeded.
 - `dotnet build backend/CivicPulse.sln -c Debug` — **0 errors** (103 analyzer warnings, mostly `CA1848`/`CA1861`/
   `CA1873` logging and migration constant-array suggestions; no functional issues).
-- `dotnet test` — **103 unit + 40 integration passed, 0 failed, 0 skipped**.
+- `dotnet test` — **103 unit + 43 integration passed, 0 failed, 0 skipped** (including 3 tests for the Resend HTTPS
+  sender: payload/auth headers, provider rejection handling, and missing-key behaviour).
 - `npm run typecheck` and `npm run build` in `frontend/` — succeeded; route-level code splitting applied.
 - `dotnet ef migrations script --idempotent` — succeeded (20 tables, 39 indexes in generated SQL).
 - `docker compose --env-file .env.example config --quiet` — succeeded (valid Compose definition).
@@ -702,6 +710,14 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
 - `https://civicpulse-api-production-a58a0358.up.railway.app/health` returned `200` with `database: Healthy`; direct
   admin login returned `200` with a refresh cookie; a CORS preflight from the Vercel origin returned `204` with
   matching `Access-Control-Allow-Origin` and credentials allowed.
+- **Live forgot-password email (Resend HTTPS, 2027-01-01):** the sending domain `civicpulse.cloud-url.net` reached
+  `verified` in Resend (DKIM TXT + SPF CNAME records on ClouDNS). Through the live Vercel proxy, a newly registered
+  citizen requested a password reset: the API returned `200` with the generic message and no `resetLink`, Resend
+  delivered the email from `no-reply@civicpulse.cloud-url.net` to a real mailbox, the link pointed at
+  `https://civicpulse-kappa.vercel.app/reset-password?...`, `POST /api/v1/auth/reset-password` returned `200`, login
+  with the new password succeeded, the old password was rejected (`401`), and unknown addresses still returned the
+  generic `200` with no `resetLink` (13/13 assertions passed). The Railway API was redeployed via `railway up` and
+  reached `SUCCESS`.
 - After the Vercel production deployment for commit `a568c51` became `READY`, the full workflow was exercised through
   the Vercel proxy (`https://civicpulse-kappa.vercel.app`), all assertions passing: health; SPA fallback routes;
   admin login with refresh cookie; staff user creation; citizen registration; category and department lookups; issue
@@ -725,8 +741,9 @@ jobs passed on every push since the initial commit (first run `52946330394`, 2m1
 
 **Not verified (honest gaps):**
 
-- **SMTP delivery** — no SMTP server was configured; the forgot/reset-password email path was not exercised against a
-  real mailbox (it is covered by integration tests only).
+- **SMTP fallback delivery** — the live demo uses Resend over HTTPS because Railway's free plan blocks outbound SMTP.
+  The SMTP code path remains available as a fallback and is covered by the existing tests/configuration, but it was
+  not exercised against a live SMTP server in this run.
 - **Local `docker compose up` and local Docker image builds** — the Docker daemon was not running on this machine.
   Both images were built successfully in GitHub Actions, and the Compose definition was validated with
   `docker compose config`, but the containerised stack was not started locally.

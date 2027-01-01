@@ -68,3 +68,11 @@ services:
         value: "10"
       - key: Storage__UploadPath
         value: /app/uploads
+      # Transactional email over HTTPS (Resend). Render blocks outbound SMTP on free services.
+      # Set the API key in the Render dashboard and use an address on a domain verified in Resend.
+      - key: Email__Resend__ApiKey
+        sync: false
+      - key: Email__FromAddress
+        value: no-reply@example.com
+      - key: Email__FromName
+        value: CivicPulse

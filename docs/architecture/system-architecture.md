@@ -31,7 +31,7 @@ flowchart LR
         Files[("Uploads volume")]
     end
 
-    SMTP["SMTP server (optional)"]
+    Email["Resend HTTPS API (or SMTP fallback, optional)"]
     OSM["OpenStreetMap tile servers"]
 
     Citizen --> Web
@@ -41,7 +41,7 @@ flowchart LR
     Web --> API
     API --> DB
     API --> Files
-    API -. password reset email .-> SMTP
+    API -. password reset email .-> Email
     Web -. map tiles .-> OSM
 ```
 
@@ -50,8 +50,9 @@ flowchart LR
   pre-flights.
 - Map tiles are loaded directly from OpenStreetMap by Leaflet in the browser (no API key required for light use;
   review OSM's tile usage policy for production traffic).
-- SMTP is optional. Without it, password-reset links are logged and (in Development only) returned in the API
-  response for local testing.
+- Email is optional. Resend's HTTPS API is preferred because managed platforms such as Railway's free plan block
+  outbound SMTP; SMTP remains available as a fallback when `Email:Resend:ApiKey` is not set. Without either provider,
+  password-reset links are logged and (in Development only) returned in the API response for local testing.
 
 ## 3. Container / component view
 
@@ -114,7 +115,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | `CivicPulse.Domain` | `net10.0` | none | Entities with invariants, enums, value objects (`GeoCoordinate`), domain exceptions, `IssueWorkflow`, `GeoMath`, `TextSimilarity`, `AppRoles`, `SystemSettingKeys`. |
 | `CivicPulse.Application` | `net10.0` | Domain | CQRS requests/handlers, DTOs, FluentValidation validators, mapping extensions, common interfaces, `IssueAccessPolicy`, duplicate detection, notification orchestration, audit helper, image inspection. |
-| `CivicPulse.Infrastructure` | `net10.0` | Application | EF Core `AppDbContext` + configurations + migrations, `DatabaseInitializer`, Identity stores, JWT token service, refresh-token hashing, local file storage, SMTP email, settings cache, reference number generator. |
+| `CivicPulse.Infrastructure` | `net10.0` | Application | EF Core `AppDbContext` + configurations + migrations, `DatabaseInitializer`, Identity stores, JWT token service, refresh-token hashing, local file storage, Resend HTTPS + SMTP email, settings cache, reference number generator. |
 | `CivicPulse.API` | `net10.0` | Application, Infrastructure | Controllers (thin adapters), `Program.cs`, middleware, SignalR hub + `IUserIdProvider`, health check, Swagger, rate limiter, CORS, current-user accessor. |
 
 The API references Infrastructure only for dependency injection composition; no controller touches EF Core or
